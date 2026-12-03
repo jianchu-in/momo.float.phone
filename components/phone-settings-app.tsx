@@ -540,6 +540,7 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
                                         }} className="settings-toggle-control" />
                                     </span>
                                 </div>
+
                             </div>
                         </div>
                         <CardGrid
