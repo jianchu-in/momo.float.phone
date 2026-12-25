@@ -1,5 +1,6 @@
 "use client";
 import { startActivity } from "@/lib/runtime-activity";
+import { scheduleStreamPreview } from "@/lib/stream-preview-scheduler";
 import { createPreview, StreamPreview } from "../stream-preview-boundary";
 
 
@@ -83,6 +84,7 @@ import {
   getStorySessionOwnerKey,
   hydrateStoryStorage,
   loadStoryGroups,
+  getStoryGroupsRaw,
   loadStoryGlobalSettings,
   loadStoryMessages,
   mergeStoryBranchesIntoMain,
@@ -665,7 +667,7 @@ export function StoryApp({ onClose }: StoryAppProps) {
   const [generatingSessionIds, setGeneratingSessionIds] = useState<ReadonlySet<string>>(() => new Set());
   const streamStore = useMemo(()=>createPreview<Record<string,string>>({}), []);
   const streamAccumulatorRef = useRef(new Map<string, string>());
-  const streamPaintFrameRef = useRef(new Map<string, number>());
+  const streamPaintCancelRef = useRef(new Map<string, () => void>());
   // 抽屉滑动手势用 ref 而不是 state：手指按住时 touchmove 每帧都在触发，
   // 逐帧 setState 会让整个剧情页以事件频率重渲染（iOS 上拉到顶/底按住不动时
   // 表现为持续的重排/闪烁）
@@ -727,14 +729,16 @@ export function StoryApp({ onClose }: StoryAppProps) {
     [characters, activeCharacterId]
   );
   const sessions = loadStorySessions();
-  const storyGroups: StoryGroup[] = loadStoryGroups();
+  // Keep the active group stable so unrelated renders do not reload floating chat history.
+  const groupsRaw = getStoryGroupsRaw();
+  const storyGroups: StoryGroup[] = useMemo(() => loadStoryGroups(groupsRaw), [groupsRaw]);
   const activeGroup = storyGroups.find((group) => group.id === activeGroupId) || null;
   const activeGroupCharacters = activeGroup
     ? activeGroup.characterIds.map((id) => characters.find((character) => character.id === id)).filter(Boolean) as typeof characters
     : [];
   const activeOwnerType: StoryOwnerType = activeGroup ? "group" : "single";
   const activeOwnerId = activeGroup?.id || activeCharacterId;
-  const ownerSessions = activeOwnerId ? loadStorySessionsForOwner(activeOwnerType, activeOwnerId) : [];
+  const ownerSessions = activeOwnerId ? loadStorySessionsForOwner(activeOwnerType, activeOwnerId, sessions) : [];
   const ownerMainSession = ownerSessions.find((session) => (session.branchId || "main") === "main") || ownerSessions[0] || null;
   const currentSession = useMemo(
     () => sessions.find((session) => session.id === activeSessionId) || null,
@@ -832,19 +836,19 @@ export function StoryApp({ onClose }: StoryAppProps) {
 
   const appendStoryStreamDelta = useCallback((sessionId: string, delta: string) => {
     streamAccumulatorRef.current.set(sessionId, (streamAccumulatorRef.current.get(sessionId) || "") + delta);
-    if (streamPaintFrameRef.current.has(sessionId)) return;
-    const frame = window.requestAnimationFrame(() => {
-      streamPaintFrameRef.current.delete(sessionId);
+    if (streamPaintCancelRef.current.has(sessionId)) return;
+    const cancel = scheduleStreamPreview(() => {
+      streamPaintCancelRef.current.delete(sessionId);
       const nextText = stripStoryIllustrationBlock(streamAccumulatorRef.current.get(sessionId) || "");
-      streamStore.publish({...streamStore.read(), [sessionId]: nextText});
+      const current = streamStore.read();
+      if (current[sessionId] !== nextText) streamStore.publish({ ...current, [sessionId]: nextText });
     });
-    streamPaintFrameRef.current.set(sessionId, frame);
+    streamPaintCancelRef.current.set(sessionId, cancel);
   }, [streamStore]);
 
   const clearStoryStream = useCallback((sessionId: string) => {
-    const frame = streamPaintFrameRef.current.get(sessionId);
-    if (frame) window.cancelAnimationFrame(frame);
-    streamPaintFrameRef.current.delete(sessionId);
+    streamPaintCancelRef.current.get(sessionId)?.();
+    streamPaintCancelRef.current.delete(sessionId);
     streamAccumulatorRef.current.delete(sessionId);
     const next = {...streamStore.read()};
     delete next[sessionId];
@@ -868,8 +872,8 @@ export function StoryApp({ onClose }: StoryAppProps) {
       voiceRequestIdRef.current += 1;
       voicePlaybackRef.current?.abort();
       if (voiceNoticeTimerRef.current) clearTimeout(voiceNoticeTimerRef.current);
-      for (const frame of streamPaintFrameRef.current.values()) window.cancelAnimationFrame(frame);
-      streamPaintFrameRef.current.clear();
+      for (const cancel of streamPaintCancelRef.current.values()) cancel();
+      streamPaintCancelRef.current.clear();
       if (activeSessionIdRef.current) {
         cancelStoryGenerationRun(activeSessionIdRef.current);
       }

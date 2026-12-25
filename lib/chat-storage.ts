@@ -388,6 +388,8 @@ export type ChatAppSettings = {
     /** Both default to on for existing and newly created profiles. */
     stickerSuggestionsEnabled?: boolean;
     chatScreenEffectsEnabled?: boolean;
+    /** Coalesce streaming previews more aggressively on slower devices. */
+    lightweightStreaming?: boolean;
     globalAppBackground?: string; // base64 or URL
     /** 私聊内“我的头像”默认值；单独会话头像优先 */
     globalChatUserAvatar?: string;
@@ -2236,6 +2238,25 @@ export function loadChatAppSettings(): ChatAppSettings {
     } catch {
         return DEFAULT_CHAT_APP_SETTINGS;
     }
+}
+
+// Stable snapshot for mounted composers, settings and preview timers. The raw
+// value comes from the in-memory KV cache. Never parse avatars/CSS per keystroke.
+let performanceRaw: string | null = null;
+let performanceSettings = { stickerSuggestionsEnabled: true, chatScreenEffectsEnabled: true, lightweightStreaming: false };
+
+export function getPerformanceSettings() {
+    const raw = kvGet(SETTINGS_KEY);
+    if (raw !== performanceRaw) {
+        const settings = loadChatAppSettings();
+        performanceSettings = {
+            stickerSuggestionsEnabled: settings.stickerSuggestionsEnabled !== false,
+            chatScreenEffectsEnabled: settings.chatScreenEffectsEnabled !== false,
+            lightweightStreaming: settings.lightweightStreaming === true,
+        };
+        performanceRaw = raw;
+    }
+    return performanceSettings;
 }
 
 export function saveChatAppSettings(settings: ChatAppSettings) {
