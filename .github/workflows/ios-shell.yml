@@ -1,0 +1,27 @@
+name: Build Float for AltStore
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/float-ios-altstore]
+    paths: ["ios-shell/**", ".github/workflows/ios-shell.yml"]
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ios-shell
+            public/icon-512.png
+          sparse-checkout-cone-mode: false
+      - run: bash ios-shell/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Float-AltStore
+          path: ios-shell/build/
+          if-no-files-found: error
+          retention-days: 30
