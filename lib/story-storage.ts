@@ -881,8 +881,8 @@ export function getStorySessionOwnerKey(session: Pick<StorySession, "characterId
   return `${ownerType}:${session.ownerId || session.characterId}`;
 }
 
-export function loadStorySessionsForOwner(ownerType: StoryOwnerType, ownerId: string): StorySession[] {
-  return loadStorySessions()
+export function loadStorySessionsForOwner(ownerType: StoryOwnerType, ownerId: string, sessions = loadStorySessions()): StorySession[] {
+  return sessions
     .filter((session) => (
       getStorySessionOwnerKey(session) === `${ownerType}:${ownerId}`
       && session.hiddenFromBranchList !== true
@@ -1070,9 +1070,13 @@ function sanitizeStoryGroup(raw: unknown): StoryGroup | null {
   };
 }
 
-export function loadStoryGroups(): StoryGroup[] {
+export function getStoryGroupsRaw(): string {
+  return kvGet(STORY_GROUPS_KEY) || "[]";
+}
+
+export function loadStoryGroups(snapshot = getStoryGroupsRaw()): StoryGroup[] {
   try {
-    const raw = JSON.parse(kvGet(STORY_GROUPS_KEY) || "[]");
+    const raw = JSON.parse(snapshot);
     if (!Array.isArray(raw)) return [];
     return raw.map(sanitizeStoryGroup).filter((item): item is StoryGroup => item !== null)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
